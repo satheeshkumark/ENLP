@@ -1,0 +1,384 @@
+% Compile in Overleaf with the current ACM acmart class for official submission.
+% A local article fallback renders the same text if acmart is unavailable.
+\newif\ifacm
+\IfFileExists{acmart.cls}{\acmtrue\documentclass[sigconf,natbib=true,anonymous=true,review]{acmart}}{\acmfalse\documentclass[10pt,twocolumn,letterpaper]{article}}
+\ifacm
+\setcopyright{none}
+\settopmatter{printacmref=false,printfolios=true}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\acmConference[SIGIR '27]{SIGIR 2027}{}{}
+\else
+\usepackage[letterpaper,top=.75in,bottom=.85in,left=.75in,right=.75in,columnsep=.25in]{geometry}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{times}
+\newcommand{\ccsdesc}[2][]{}
+\newcommand{\keywords}[1]{\par\smallskip\noindent\textbf{Keywords:} #1}
+\fi
+\usepackage{booktabs,amsmath,amssymb,array}
+\newcommand{\blank}{\textemdash}
+\newcommand{\fillin}[1]{\textit{[Fill: #1]}}
+\newcommand{\sg}{\textsc{SGFT}}
+\begin{document}
+\title{SGFT: Structured Generative Representations for System 1 Retrieval with Flexible Relevance Calibration}
+\author{Anonymous Author(s)}
+\ifacm\else\date{SIGIR 2027 research draft -- results pending}\fi
+\ifacm\else\maketitle\fi
+\begin{abstract}
+Large-scale information retrieval and recommendation increasingly draw on the semantic and reasoning capabilities of foundation models, yet early-stage retrieval requires inexpensive associative access to massive catalogs. Dense representations often entangle semantic organization with the relevance objective used for training, while generative approaches typically perform richer reasoning at a higher computational cost. We introduce Structured Generative Fine-Tuning (SGFT), a representation-first framework that separates what is represented from how relevance is defined. First, SGFT specifies a shared semantic schema, an addressable structural layout, and a target geometric space. Schema-conditioned foundation models ground heterogeneous content into language-vocabulary concepts, which are encoded into fixed-dimensional field-aligned identity and semantic channels supporting selective matching and permutation-invariant composition. Second, task-, user-, or context-specific calibrators adapt relevance over these reusable representations; a family of query-side transformations preserves a single item index. This formulation targets a generalized System 1 substrate for exact identity, graded substitution, complementarity, and complex intent retrieval, complementary to deliberative generative reranking. We evaluate the representation contract, frozen-representation transfer, calibration sample efficiency and retrieval cost across public item-to-item and query-to-item benchmarks, including TREC 2025 Product Recommendation, WDC Products, WANDS, ESCI and STaRK-Amazon. \fillin{measured improvements, sample efficiency, index cost, and key limitation.}
+\end{abstract}
+\ifacm
+\begin{CCSXML}
+<ccs2012><concept><concept_id>10002951.10003317.10003331</concept_id><concept_desc>Information systems~Retrieval models and ranking</concept_desc><concept_significance>500</concept_significance></concept><concept><concept_id>10002951.10003317.10003347</concept_id><concept_desc>Information systems~Information retrieval</concept_desc><concept_significance>300</concept_significance></concept></ccs2012>
+\end{CCSXML}
+\fi
+\ccsdesc[500]{Information systems~Retrieval models and ranking}
+\keywords{representation learning, dense retrieval, structured embeddings, compositionality, relevance calibration, System 1}
+\ifacm\maketitle\fi
+\section{Introduction}
+Dense representations have become a central abstraction for information retrieval (IR). Independently encoding queries and documents enables scalable candidate generation through approximate nearest-neighbor (ANN) search \cite{dpr,hnsw}. Yet the global relevance objective does not require that a representation expose the identity, attributes, or relationships of its semantic constituents. A model may retrieve a semantically related product even when a requested brand or category is incorrect. More expressive interaction architectures retain fine-grained information \cite{colbert}, but may require additional storage and scoring computation.
+
+A second limitation arises when the same corpus serves multiple objectives: exact product search, discovery, and personalized recommendation need not agree on relevance even when the underlying item identity is unchanged. Joint optimization can make a representation specialized to the supervision that produced it. Rebuilding item vectors for each objective also incurs operational cost. We investigate a complementary representation objective: \emph{semantic organization should be accessible in the geometry of the learned representation, rather than reconstructed for every matching operation}. Consider a query for waterproof Nike running shoes. Category, brand, activity, and material properties play different roles in relevance. A substitute brand may be acceptable for one query and unacceptable for another; an accessory may be highly associated with the product yet not satisfy its identity. A single undifferentiated similarity score does not provide an explicit interface for these distinctions.
+
+Structured Generative Fine-Tuning (SGFT) is a representation-first framework that transfers the semantic understanding of language and multimodal foundation models into a computational representation. It defines a shared semantic schema, representation structure, and geometric specification \emph{before} training the grounding mechanism. Text, images, videos, policies, and user interactions can then be mapped into schema-defined concepts expressed through a foundation model's language vocabulary. Canonicalization, rather than the tokenizer alone, establishes entity identity. SGFT organizes this grounded information into persistent semantic fields and microslots, with separate identity and semantic channels. It retains structural alignment in the final representation instead of requiring it to be recovered by a downstream model. Field-specific information can then be accessed through projection, masked matching, and reweighting. The framework also targets order-invariant composition of entity collections and alignment across query, content, and user representations. Our central design principle is to learn what information represents in Stage 1, and what matters for a particular objective in Stage 2. A generalized encoder constructs reusable representations; independent calibrators adapt their interpretation without modifying the indexed items for supported scoring functions. Generalization here is an empirical target, not a claim that semantic geometry is universally task-independent.
+
+We use \emph{System 1} as an operational term for direct associative information access with bounded-cost representation-level operations, rather than a claim about human cognition \cite{evans}. Conventional dense retrieval already exhibits this property for global similarity. SGFT extends the target operation set to structured matching and composition. Training and query encoding may be computationally intensive; the System 1 claim concerns the supported matching operations after encoding, not the total cost of intelligence.
+
+Recent generative recommendation systems illustrate the value of making catalog entities accessible to LLMs. GR2 \cite{gr2} embeds semantic item identifiers into a generative reasoning and reinforcement-learning reranking pipeline. SGFT addresses the complementary early-stage problem: can language-grounded representation geometry support fast, reusable semantic access before deliberative reasoning, rather than learning a generative policy for each list? We do not propose a replacement for GR2 or claim its industrial metrics as our own.
+
+Our proposed contributions are: (1) a representation-first contract separating semantic schema, structural layout, and target geometry, with extensible generative grounding; a field-aligned dual-channel architecture realizes this contract; (2) a compositional metric formulation for exact and graded identity in unordered fields; (3) a separate, flexible calibration layer with a derivation of fixed-index compatibility; and (4) an evaluation protocol for grounding fidelity, representation fidelity, objective transfer, adaptation efficiency, and retrieval quality. We focus on the representation architecture rather than a comprehensive study of modality-specific fine-tuning. The hypothesis is not that freezing an encoder or metric learning is new, but that explicit structural geometry improves the quality, controllability, and efficiency of adaptation. \fillin{replace proposed contributions with verified mechanisms and findings.}
+
+\section{Related Work}
+\paragraph{Contextual representations and retrieval.} BERT \cite{bert} establishes the utility of reusable contextualized token representations. DPR \cite{dpr} adapts independent encoders for dense passage retrieval. ColBERT \cite{colbert} retains contextual token vectors and computes late interactions. SGFT instead targets semantic field alignment at encoding time, trading unrestricted token alignment for a compact addressable representation. Neither contextualization nor ANN compatibility is itself a novel claim.
+
+\paragraph{Structured retrieval.} BM25F \cite{bm25f} incorporates field-specific lexical evidence. MADR \cite{madr} extracts and supervises aspect representations before fusing them for dense retrieval. MURAL \cite{mural} extends aspect learning across phrase, word, and token granularities. MFAR \cite{mfar} independently indexes fields and learns query-dependent combinations of dense and lexical scores. These approaches are close precedents for aspect supervision, graded aspect learning, and adaptive field weighting. SGFT targets a different joint requirement: persistent field coordinates, separately supervised identity and semantic geometry, and compositional operators within a single fixed-dimensional representation. Concatenation alone does not establish novelty; comparisons must test whether the additional geometry provides measurable benefits over aspect fusion and field-score combination.
+
+\paragraph{Reusable representations and adaptation.} BERT's pretrain--adapt paradigm \cite{bert} motivates separating reusable knowledge from task supervision. RAG \cite{rag} demonstrates adaptation with a fixed document encoder and index. Matryoshka Representation Learning \cite{mrl} enables adjustable representation granularity. These establish that reuse and asymmetric adaptation are not unique to SGFT. MFAR also adapts field importance to the query. The distinction tested here is whether a persistent, semantically addressable identity/semantic geometry enables more data-efficient, interpretable calibration than equally expressive adapters over conventional frozen embeddings, while retaining one searchable item index. \fillin{verify additional recent frozen-embedding metric adaptation and instruction-conditioned retrieval baselines.}
+
+\paragraph{Generative recommendation and reranking.} GR2 \cite{gr2} uses semantic IDs, reasoning distillation and reward-driven optimization to improve reranking. Its semantic IDs facilitate generative access to catalog items; SGFT instead exposes stable, typed semantic coordinates for direct similarity computations and objective-specific calibration. The two can be composed: SGFT generates candidates or structured evidence; a generative reranker reasons over candidates. The comparisons here are architectural, not a head-to-head experiment against GR2.
+
+\paragraph{Generative grounding.} Instruction-tuned foundation models support adaptation to diverse language tasks \cite{flan}. Schema-conditioned extraction and multimodal understanding motivate using generated structured records as an intermediate representation. SGFT differs in its target: a predefined semantic, structural and geometric contract for retrieval, rather than generation as the final information access operation. Structured output alone does not ensure source fidelity or metric alignment. \fillin{complete schema-guided extraction and multimodal grounding literature review.}
+
+\paragraph{Factorization and set learning.} MacridVAE \cite{macrid} models macro- and micro-level latent preference factors. SGFT instead uses semantically grounded fields and permits dependencies among them. Deep Sets \cite{deepsets} and Set Transformer \cite{settransformer} provide permutation-invariant architectures. We build on these ideas but explicitly target similarity preservation after compact set encoding, a requirement not guaranteed by invariance alone.
+
+\paragraph{Computational representations.} Tensor product representations \cite{smolensky} and holographic reduced representations \cite{plate} encode and manipulate distributed role--filler structures. SGFT does not introduce vector composition as a general concept. Its intended contribution is to adapt computational representation principles to learned, contextualized, compact retrieval geometry, favoring direct field access over arbitrary recursive binding. \fillin{complete recent literature sweep and include strongest additional structured retrievers.}
+
+\section{Stage 1: Generalized SGFT Representation}
+\subsection{Representation-first design}
+SGFT specifies the representation before learning how to populate it. Let the representational contract be $\mathfrak R=(\mathcal S,\mathcal L,\mathcal G)$, where $\mathcal S$ specifies what information means, $\mathcal L$ specifies where it resides, and $\mathcal G$ specifies how it relates. These are design constraints, not a fixed assignment of every entity to a coordinate. Learned or constructed numerical embeddings instantiate the contract. The design sequence is distinct from the runtime pipeline: the schema, layout and geometry guide grounding and encoding; the resulting vectors are subsequently calibrated for relevance.
+
+\subsection{Shared semantic schema}
+Define $\mathcal S=(\mathcal F,\mathcal A,\mathcal T,\mathcal R,\mathcal C)$, where $\mathcal F$ denotes shared fields, $\mathcal A$ extensible attributes, $\mathcal T$ value types, $\mathcal R$ typed relationships, and $\mathcal C$ cardinality and validity constraints. A grounded record $g_x$ maps each field to a typed scalar, entity, set or relation. Root fields provide common semantic coordinates across object types; extensions require explicit mappings and versioning to preserve compatibility. Field meanings and object roles are defined independently of vector dimensionality. Missing, unknown, and explicitly empty fields are distinguished; $m_f(x)$ records observation status. For example, a product image, a video, and a user interaction may all express footwear and running, but the roles of observed object, event and inferred preference remain distinct. A policy may express a restriction on the same concept; it is not equivalent to an item description. Table~\ref{tab:groundexamples} illustrates the contract.
+
+\begin{table}[t]
+\caption{Illustrative grounding into shared concepts; roles retain source meaning.}
+\label{tab:groundexamples}
+\small\setlength{\tabcolsep}{4pt}\begin{tabular}{p{.20\columnwidth}p{.35\columnwidth}p{.32\columnwidth}}\toprule
+Source & Shared concepts & Role / evidence\\\midrule
+Image & Footwear, mesh & Visible object\\
+Video & Footwear, running & Observed activity\\
+Interaction & Footwear, running & Inferred interest\\
+Policy & Footwear, promotion & Eligibility condition\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Representation structure definition}
+The layout $\mathcal L$ assigns semantic fields to persistent slots, constituent microslots, channels, and dimensional allocations $d_{frh}$. A microslot denotes an addressable representational role, not an arbitrary entity-list position. Each field may require different capacity; list cardinality does not determine vector length. The layout determines projections, masks, and permissible composition operators, independently of the numerical embeddings.
+Define a direct sum of field and microslot subspaces:
+\begin{equation}
+\mathcal Z=\bigoplus_{f\in\mathcal F}\bigoplus_{r\in\mathcal M_f}
+(\mathcal I_{fr}\oplus\mathcal S_{fr}).
+\end{equation}
+Here $\mathcal M_f$ is a fixed allocation of microslots, not a list position. The encoder constructs a fixed-dimensional vector $z\in\mathbb R^D$ from grounded field values $x_f=(g_x)_f$:
+\begin{equation}
+z=\bigoplus_{f,r}[i_{fr}(x_f);s_{fr}(x_f,x_{-f})].
+\end{equation}
+Identity channels depend on canonicalized local values; semantic channels may depend on all observed fields. This separation is a proposed architecture choice that enforces local identity stability while retaining cross-field interactions. Structural factorization does not require statistical independence.
+
+\begin{figure}[t]
+\centering
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{c}
+\fbox{\parbox{.88\columnwidth}{\centering Design contract: schema $\mathcal S$, layout $\mathcal L$, geometry $\mathcal G$}}\\[-1pt]
+$\downarrow$\\
+\fbox{\parbox{.88\columnwidth}{\centering Raw text / image / video / policy / behavior $\rightarrow$ schema-conditioned grounding}}\\
+$\downarrow$\\
+\begin{tabular}{cc}
+\fbox{\parbox{.39\columnwidth}{\centering Local identity\\ encoder + set fusion}} &
+\fbox{\parbox{.39\columnwidth}{\centering Cross-field\\ semantic encoder}}
+\end{tabular}\\
+$\downarrow$\\
+\begin{tabular}{|cc|cc|cc|}\hline
+$I_1$&$S_1$&$I_2$&$S_2$&$I_3$&$S_3$\\\hline
+\multicolumn{2}{c}{Category}&\multicolumn{2}{c}{Entity}&\multicolumn{2}{c}{Attribute}
+\end{tabular}\\
+$\downarrow$\\
+\fbox{\parbox{.88\columnwidth}{\centering Stage 1: reusable geometry / frozen item index}}\\
+$\downarrow$\\
+\fbox{\parbox{.88\columnwidth}{\centering Stage 2: objective, user, context $\rightarrow$ calibrator}}\\
+$\downarrow$\\
+\fbox{\parbox{.88\columnwidth}{\centering Calibrated query $\rightarrow$ shared ANN index}}
+\end{tabular}
+\caption{Two-stage SGFT architecture. The contract is specified first; Stage 1 instantiates it through grounding and encoding, and Stage 2 adapts relevance while reusing indexed vectors. Three illustrative fields are shown.}
+\label{fig:arch}
+\end{figure}
+
+A candidate implementation uses a shared pretrained text encoder with field identifiers and type-specific input adapters. A local identity encoder consumes canonical IDs and taxonomy features. A field-token Transformer attends over observed fields and emits one contextual vector per microslot; a projection head maps it into the allocated semantic subspace. The same output coordinate layout is used for all object types (Fig.~\ref{fig:arch}). \fillin{actual encoder, parser, field inventory, slot widths, modality inputs, and parameter sharing.}
+
+\subsection{Geometric space definition}
+The target geometry $\mathcal G=(\mathcal Z,K_I,K_S,\mathcal O,\mathcal P)$ specifies identity and semantic kernels, supported operators $\mathcal O$, and desired properties $\mathcal P$: field alignment, identity locality, permutation invariance, compositional metric preservation, cross-source alignment, and retrieval-compatible scoring. The layout fixes addressability; the geometry specifies desired relationships, not their numerical realization. Some properties follow from construction, whereas target similarity and cross-source alignment require learning and validation. In particular, a target kernel may not be exactly realizable in the allocated dimension.
+\paragraph{Identity and semantic channels.}
+For canonical entities $a,b$, define normalized embeddings $i(a),s(a)$ and kernels $k_I(a,b)=i(a)^\top i(b)$ and $k_S(a,b)=s(a)^\top s(b)$. Identity includes exact referential equivalence and graded conceptual similarity, whereas semantics captures contextual, visual, functional, or behavioral relatedness. A phone and its case may be semantically associated without sharing product identity.
+
+One candidate identity target is a mixture $K_I=\eta K_{\rm exact}+(1-\eta)K_{\rm concept}$, with $K_{\rm exact}(a,b)=\mathbf 1[a=b]$ and a taxonomy-derived conceptual kernel. A positive semidefinite conceptual kernel permits an exact feature-space realization at sufficient dimension; compact slots approximate it. Exact ID equality is not guaranteed by finite-dimensional cosine similarity. Canonicalization and external filters remain necessary where strict identity is required. \fillin{identity target definition, taxonomy, sampling and calibration.}
+
+\subsection{Permutation-invariant composition}
+For an unordered, nonempty set $A$ of canonical entities, a simple baseline composition is
+\begin{equation}
+C(A)=\frac{\sum_{a\in A} i(a)}{\|\sum_{a\in A}i(a)\|_2}.
+\end{equation}
+The encoder is invariant to permutation. For orthonormal entity vectors, its cosine similarity is $|A\cap B|/\sqrt{|A||B|}$. For general vectors it induces the normalized set kernel
+\begin{equation}
+\frac{\sum_{a\in A,b\in B}k_I(a,b)}{\sqrt{\sum_{a,a'\in A}k_I(a,a')\sum_{b,b'\in B}k_I(b,b')}}.
+\end{equation}
+This is an exact identity for nonzero sums, not a guarantee of exact overlap at low dimension. Large lists can dilute membership and related entities can induce false matches. We propose comparing sum pooling, Deep Sets, attention pooling and learned anchor/microslot fusion under the same dimensional budget. Any anchor assignment must be independent of input order, and slot alignment must be shared across query and item encoders. Empty sets receive a designated masked representation. \fillin{final composition operator, anchor regularization and collision handling.}
+
+\subsection{Structured generative grounding and fine-tuning}
+After the contract is defined, a schema-conditioned foundation model maps an input $x$ of modality or type $m$ to a structured record:
+\begin{equation}
+ g_x=G_{\theta_m}(x;\mathcal S,c_g),\qquad z_x=\Phi_\omega(g_x;\mathcal L,\mathcal G).
+\end{equation}
+Here $c_g$ denotes grounding instructions or a domain-specific perspective. Foundation models supply a language-based semantic vocabulary for heterogeneous inputs, not a guaranteed canonical ontology. Schema validation, entity resolution and evidence tracking are required to normalize concepts and distinguish observations from inferred attributes. For a target serialized record $g^*$, a candidate fine-tuning objective is
+\begin{equation}
+\mathcal L_{\rm ground}=-\sum_j\log p_{\theta_m}(g_j^*\mid g_{<j}^*,x,\mathcal S,c_g).
+\end{equation}
+Schema validity, source fidelity and cross-modal consistency may provide additional supervision. Fine-tuning can specialize the grounding of visual attributes, temporal events, behavioral preferences or policy conditions, provided the output remains aligned with the shared contract. Such customization changes represented information and may require re-encoding; it is distinct from downstream calibration. This paper focuses on the contract and geometric computation, with one concrete grounding implementation to establish feasibility; a systematic study of specialized fine-tuning is deferred. \fillin{model version, schema format, examples, tuning method, entity resolution and validation.}
+
+\section{Stage 2: Flexible Calibration}
+\subsection{Separation of representation and relevance}
+Let $z_x=\Phi_{\theta}(x)$ denote the generalized representation of an object. A downstream objective $t$, user state $u$ and context $c$ define relevance through
+\begin{equation}
+R_t(q,d\mid u,c)=\mathcal C_{\psi_t}(z_q,z_d,u,c).
+\end{equation}
+The indexed item representation does not depend on the selected calibrator. For example, an exact shopping objective may prioritize brand identity, whereas discovery may emphasize functional semantics and recommendation may emphasize user affinity. Calibration here means \emph{relevance adaptation}, not statistical probability calibration. The latter, if needed, requires separate validation of predicted probabilities.
+
+A configurable calibrator exposes field and channel weights directly; a learned calibrator predicts these weights from query and user context. A useful constrained parameterization is $w_j=m_j\,\mathrm{softplus}(a_j)$, where $m_j$ masks unavailable query evidence and $a_j$ is either a policy parameter or a learned context-dependent logit. Optional normalization fixes the sum of nonzero weights. All-masked queries require a separately specified fallback. We distinguish interpretable block weights from unrestricted metric adaptation, which need not preserve field attribution.
+
+\subsection{Structural accessibility and equivariance}
+Let $P_f$ select the coordinates of field $f$. Projection, masking and reweighting follow exactly from the layout. For a local edit $T_f$ applied to a canonical field, the local identity construction implies
+\begin{equation}
+P_g\Phi_I(T_f(x))=P_g\Phi_I(x),\quad g\ne f,
+\end{equation}
+provided that canonicalization and the identity encoder for $g$ do not depend on $f$. Contextual semantics need not remain unchanged. A substitution operator may therefore edit identity coordinates directly but must recompute or approximate affected contextual channels. Arbitrary vector arithmetic is not assumed to correspond to valid semantic objects.
+
+\subsection{Retrieval-compatible scoring}
+Index document vectors $d=[d_1;\ldots;d_n]$, where blocks represent field-channel pairs. For query blocks $q_j$ and nonnegative query-dependent weights $w_j(q)$, define
+\begin{equation}
+R(q,d)=\sum_j w_j(q)q_j^\top d_j=(W_q q)^\top d.
+\end{equation}
+Here $W_q$ is block diagonal. Missing query fields receive zero weight. The score is compatible with maximum inner-product search over one document index. More generally, a query-side matrix $A_t(q,u,c)$ yields $R_t=q^\top A_t d=(A_t^\top q)^\top d$. A diagonal matrix permits dimension calibration, block-diagonal matrices permit within-field transformations, and off-diagonal blocks permit linear cross-field coupling. A low-rank residual $A_t=W_t+UV^\top$ limits the additional parameter count to $O(Dr)$ for rank $r$. The matrix is not necessarily a metric: symmetry and positive semidefiniteness are not required for asymmetric relevance. Query-side transformations can be computed once per query, while the indexed item vectors stay fixed. With constant document norms and a nonzero transformed query, cosine ranking is identical. If document fields are missing, zero padding changes norms unless corrected; use inner-product search or a fixed-norm policy and report the effect. Query-dependent renormalization by document availability, hard conjunctions and general nonlinear pairwise interactions are not covered by this derivation.
+
+\begin{table}[t]
+\caption{Calibration families and exact fixed-index compatibility.}
+\small\begin{tabular}{p{.34\columnwidth}p{.54\columnwidth}}\toprule
+Family & Retrieval contract \\\midrule
+Field / channel / slot & Query-side block weights; one index.\\
+Dimension / low-rank & Query transform; one index.\\
+Contextual weights & One index if independent of candidate.\\
+Nonlinear query adapter & One index if output is a query vector.\\
+Candidate-dependent interaction & Generally requires reranking or additional structure.\\
+Hard constraints & External filtering or constrained search.\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Operator contract: exact layout operations versus learned semantic operations.}
+\label{tab:ops}
+\small\begin{tabular}{p{.24\columnwidth}p{.64\columnwidth}}\toprule
+Operator & Contract \\\midrule
+Projection & Access a fixed block (exact).\\
+Mask / weight & Change additive score contribution (exact).\\
+Substitution & Local identity edit; semantic refresh required.\\
+Set composition & Approximate target kernel; invariant by design.\\
+Aggregation & Learned user preference summary; not lossless.\\
+Type alignment & Learned query/item/user compatibility.\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Operational System 1 definition}
+We define the target regime by associative access, structural accessibility, compositional accessibility and bounded-cost matching. For a fixed total dimension $D$, exact pair scoring costs $O(D)$, excluding encoding and ANN index traversal. This differs from token-level MaxSim, whose naive pair scoring scales with the product of sequence lengths. Actual latency depends on indexing, pruning, hardware and extraction costs. The operator contract (Table~\ref{tab:ops}) deliberately distinguishes algebraic guarantees from learned behavior. Calibration is part of the System 1 regime when it reduces to a bounded query-side transform followed by direct associative search; the calibrator may be learned offline or generated by a separate deliberative component. The broader System 1 framing is a motivation; the empirical contribution depends on demonstrating this contract in practical retrieval settings.
+
+\section{Learning Framework}
+\subsection{Grounding before geometric learning}
+The semantic schema, layout and target geometry are fixed for a given contract version before fitting the grounding model and geometric encoder. Grounding supervision teaches the model to instantiate the schema; geometric supervision teaches the encoder to realize the desired similarities. These objectives may be optimized separately or jointly if the contract remains fixed. In strict transfer experiments, freeze both the grounding pipeline and item encoder before downstream calibration. \fillin{actual training order, grounder supervision, and frozen components.}
+
+\subsection{Structured representation pretraining}
+We propose a shared pretraining stage on structured records with observed fields. Randomly mask fields or entity subsets and predict their held-out values from the remaining fields. A reconstruction head predicts canonical IDs or text values; only observed targets contribute to the loss. Field masking is distinct from query missingness: a masked pretraining target is known during training but unavailable to the encoder. The objective tests cross-field contextualization without requiring identity channels to infer unobserved IDs at serving time.
+
+\subsection{Geometric supervision}
+For labeled entity pairs, minimize a kernel regression loss $\mathcal L_I=\mathbb E[(i(a)^\top i(b)-K_I(a,b))^2]$. Include aliases, sibling concepts, unrelated entities, and related-but-distinct entities. For semantic channels use supervised contrastive learning with contextually related positives and hard negatives, denoted $\mathcal L_S$. Use set-pair regression $\mathcal L_C=\mathbb E[(C(A)^\top C(B)-K_{\rm target}(A,B))^2]$ with a target defined independently of the learned encoder. Counterfactual edits support leakage diagnostics; if identity encoders are not strictly local, add a stability loss on unrelated identity blocks.
+
+\subsection{Stage 1: Generalized learning and alignment}
+The representation objective combines masked-field reconstruction, identity and semantic supervision, set geometry, and optional generic cross-object alignment:
+\begin{equation}
+\theta^*=\arg\min_\theta\ \lambda_M\mathcal L_M+\lambda_I\mathcal L_I+
+\lambda_S\mathcal L_S+\lambda_C\mathcal L_C+\lambda_A\mathcal L_A.
+\end{equation}
+Generic alignment uses canonical query--item associations, alternate views, or other pretraining pairs, without target-task test judgments. For recommendation, a fieldwise history aggregator constructs a query-side representation from past items; any task-trained user adapter is counted as Stage 2 adaptation. Avoid target-specific interaction supervision in Stage 1 for strict transfer experiments. \fillin{corpus, objective coefficients, architecture, optimizer, compute, and pretraining data boundaries.}
+
+\subsection{Stage 2: Independent calibration learning}
+Freeze $\theta^*$ and materialize the item vectors once. For each task, learn only $\psi_t$ using target training pairs or preference feedback. For a positive item $d^+$ and candidate set $\mathcal B_q$ containing it, one objective is
+\begin{equation}
+\mathcal L_t=-\log\frac{\exp(R_t(q,d^+)/\tau)}{\sum_{d\in\mathcal B_q}\exp(R_t(q,d)/\tau)}.
+\end{equation}
+The calibrator is optimized as $\psi_t^*=\arg\min_{\psi_t}\mathcal L_t(\psi_t;\theta^*)+\gamma\Omega(\psi_t)$, with optional regularization toward the default geometry. Explicit expert weights require no training; learned weights and low-rank adapters trade flexibility for parameter cost. Compare calibration-only training with joint optimization of both stages as a control. \fillin{calibrator architecture, feedback, negatives, temperatures, rank, regularizer and training budget.}
+
+\section{Experimental Design}
+We organize evaluation around three claims: structural fidelity (RQ1), retrieval generalization (RQ2), and flexible calibration (RQ3), with efficiency and controllability as cross-cutting concerns (RQ4). All reported results are placeholders until experiments are executed. The primary comparison is frozen SGFT versus frozen unstructured and field-aware representations under equally expressive adaptation.
+
+\subsection{Datasets and protocols}
+\paragraph{Item-to-item graded relevance.} TREC 2025 Product Recommendation \cite{trec25} directly evaluates retrieval of substitutes and complements given a reference product. Use the released corpus (approximately 48.6K items), reference ASINs, official NIST qrels and scoring script. For training and validation, use the released ESCI-derived pairs; reserve all official test judgments for final evaluation. Report substitute and complement nDCG@10 separately and the official aggregate. The graded labels distinguish functional substitution, conceptual substitution and non-substitutes, as well as compatible, uncertain and incompatible complements. Report compatibility errors and cross-relation contamination. Do not treat unjudged products as verified negatives; report judged coverage and use the official evaluation semantics.
+\paragraph{Exact identity.} WDC Products \cite{wdc} assesses whether different product offers describe the same entity. Use official splits, difficulty settings and unseen-product regimes. Evaluate pairwise match discrimination and, separately, offer-to-offer retrieval within declared candidate pools or catalog clusters. Exact identity and functional substitution are separate targets. Group equivalent offers when splitting to prevent identity leakage where the official split permits.
+\paragraph{Query relevance and cross-domain transfer.} Wayfair WANDS \cite{wands} contains 42,994 products, 480 queries and 233,448 judgments (exact, partial, irrelevant). Split by query, publish the split, and separately hold out categories for transfer. Amazon ESCI \cite{esci} provides exact, substitute, complement and irrelevant query-product judgments; use its official split with E/S/C/I gains of 1/0.1/0.01/0 and an exact-only analysis. Both are query-to-item benchmarks, not independent item-to-item annotations. Report judged-pool ranking separately from full-catalog retrieval and measure judged coverage.
+\paragraph{Complex and relational retrieval.} STaRK-Amazon \cite{stark} contains about one million entities and 9.4 million relations across products, categories, colors and brands, including also-viewed and also-bought links. Use official query splits for complex natural-language retrieval; report the human-authored subset separately. For item-to-item link prediction, remove held-out edges from all features and training, report also-viewed and also-bought separately, and use type-valid negatives. These links are behavioral proxies, not expert semantic judgments. Include an optional historical Amazon product graph \cite{amazonGraph} for large-scale behavioral validation.
+\paragraph{Controlled diagnostics.} Sample held-out products stratified by category, popularity, attribute rarity, list length and missingness. Build single-field edits, alias and near-match pairs, exact versus conceptual set overlaps, hard incompatibilities, and compositional partial queries. Annotate a blind pooled candidate sample independently of SGFT generation. For agentic requests, specify hard requirements and soft preferences independently, include contradictory and unsatisfiable queries, and label constraint satisfaction and candidate relevance separately. Keep paraphrases of a query in one split. Synthetic diagnostics are reported separately from naturally occurring and human-assessed benchmarks.
+
+\begin{table}[t]
+\caption{Planned data inventory; actual counts after preprocessing.}
+\small
+\begin{tabular}{lp{.28\columnwidth}rr}\toprule
+Dataset & Unit & Train & Test\\\midrule
+TREC '25 & Reference item & \blank & \blank\\
+WDC & Offer pair & \blank & \blank\\
+WANDS & Query / product & \blank & \blank\\
+ESCI & Query / product & \blank & \blank\\
+STaRK & Query / item edge & \blank & \blank\\
+Controlled & Pair / query & \blank & \blank\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Baselines and controls}
+Use BM25/BM25F, BGE/E5 or other strong public bi-encoders \fillin{versions}, MADR, MURAL, MFAR, and ColBERT. Compare a shared-backbone dense encoder, concatenated field encoder and SGFT at matched dimensionality and supervision. Include metadata-only and free-form generated text baselines with the same grounder and input evidence. Calibration controls include frozen dense diagonal/low-rank adapters, query-only tuning, adaptive field weights, and joint task-specific fine-tuning with re-indexing. Match adaptation parameters, labels, negatives and search budget; report unmatched pretrained models separately. For complementarity include asymmetric scoring and a relation-specific learned baseline. Do not compare GR2 industrial numbers to public retrieval tasks.
+
+\subsection{Metrics and reproducibility}
+Measure exact-match F1, PR-AUC, ROC-AUC and recall at a threshold chosen on validation; nDCG@10, Recall@10/100 and MRR for ranked retrieval; official STaRK metrics plus constraint satisfaction for complex requests. Treat probability calibration (Brier score/ECE) as an optional separate task. Evaluate full-corpus exact search before ANN; report ANN recall relative to exact scores, latency p50/p95, throughput, bytes/item, index size, and grounding/encoding overhead. Fix budget, hardware and concurrency; compare at matched latency and recall. Use at least three seeds and paired query bootstrap 95\% intervals; use cluster bootstrap for item pairs and multiplicity correction for primary comparisons. Disclose overlap between datasets sharing ASINs, split manifests, versions, training inputs, and any unavoidable pretraining contamination. For strict transfer freeze the grounder, encoder and item vectors before target supervision. \fillin{hyperparameters, hardware, counts and methods.}
+
+\section{Results and Analysis}
+\subsection{RQ1: Representation and geometric fidelity}
+Evaluate schema validity, typed-field precision/recall/F1, canonical identity F1 and unsupported-value rate against independent annotations. Assess identity-channel exact and conceptual ranking (WDC and held-out taxonomy pairs); separately measure semantic association, including complements. Evaluate Spearman correlation to independently graded similarity, triplet accuracy, and leakage into nonedited identity slots. For lists, measure permutation error, exact membership PR-AUC, overlap-kernel MAE and degradation as cardinality grows. Compare normalized sum, Deep Sets, attention and anchor fusion, matching output dimension. Report grounding failure, unseen entities and ambiguity separately.
+
+\begin{table}[t]
+\caption{Structural fidelity diagnostics. Lower is better for MAE and leakage.}
+\small\begin{tabular}{lrrrr}\toprule
+Variant & ID F1 & $\rho$ & Set MAE & Leakage\\\midrule
+Dense &\blank&\blank&\blank&\blank\\
+Field concat. &\blank&\blank&\blank&\blank\\
+Single channel &\blank&\blank&\blank&\blank\\
+SGFT &\blank&\blank&\blank&\blank\\\bottomrule
+\end{tabular}
+\end{table}
+\fillin{fidelity results, confidence intervals, counterexamples and channel separation.}
+
+\subsection{RQ2: Retrieval across relevance definitions}
+Table~\ref{tab:main} is the principal empirical test. The same frozen SGFT item representation supports the TREC substitute and complement objectives, with separate query-side calibrators. WDC, Wayfair and STaRK use distinct corpora but the same frozen representation contract and parameters where schema compatibility permits; this is not one physical index across datasets. For each corpus, report uncalibrated zero-shot and learned calibration. Contrast full-catalog and pooled rankings.
+\begin{table*}[t]
+\caption{Main public benchmark results (all values pending). TREC scores use the official protocol. WDC F1 is pair classification; other columns are ranking scores. Equal supervision and index budgets are enforced for matched comparisons.}
+\label{tab:main}
+\small\centering
+\begin{tabular}{lrrrrrr}\toprule
+Method & WDC F1 & \shortstack{TREC Sub\\nDCG@10} & \shortstack{TREC Comp\\nDCG@10} & \shortstack{WANDS\\nDCG@10} & \shortstack{ESCI\\nDCG@10} & \shortstack{STaRK\\R@20}\\\midrule
+BM25/BM25F &\blank&\blank&\blank&\blank&\blank&\blank\\
+Public dense embedding &\blank&\blank&\blank&\blank&\blank&\blank\\
+Field-aware baseline &\blank&\blank&\blank&\blank&\blank&\blank\\
+ColBERT &\blank&\blank&\blank&\blank&\blank&\blank\\
+Dense + matched calibration &\blank&\blank&\blank&\blank&\blank&\blank\\
+Task-specific joint tuning &\blank&\blank&\blank&\blank&\blank&\blank\\
+SGFT (frozen, default score) &\blank&\blank&\blank&\blank&\blank&\blank\\
+SGFT + field calibration &\blank&\blank&\blank&\blank&\blank&\blank\\
+SGFT + low-rank calibration &\blank&\blank&\blank&\blank&\blank&\blank\\\bottomrule
+\end{tabular}
+\end{table*}
+\fillin{main scores, significance, subgroups and cases where SGFT underperforms.}
+
+\subsection{RQ3: Calibration and adaptation efficiency}
+The central test compares identical frozen vectors for separate relevance objectives, with matched-capacity dense baselines and task-specific joint training. Learn from nested sets of 0, 100, 500, 1K, 5K and all training examples (if available). Report macro nDCG@10 across TREC substitute and complement tasks, each task separately, area under the learning curve, labels needed to reach a prespecified baseline, trainable parameters, wall-clock training and reindex cost. Use a separately validated expert policy at zero labels; distinguish it from uncalibrated scores. Repeat across held-out domains and categories where supported. 
+\begin{table*}[t]
+\caption{Calibration sample efficiency on TREC: report substitute and complement separately in the artifact, and macro nDCG@10 here. Zero labels is the no-supervision or declared expert setting.}
+\small\centering
+\begin{tabular}{lrrrrrrrr}\toprule
+Method & 0 & 100 & 500 & 1K & 5K & All & Trainable params & Reindex?\\\midrule
+Frozen dense + adapter &\blank&\blank&\blank&\blank&\blank&\blank&\blank&No\\
+Frozen field-aware + weights &\blank&\blank&\blank&\blank&\blank&\blank&\blank&No\\
+Query-only tuning &\blank&\blank&\blank&\blank&\blank&\blank&\blank&No\\
+SGFT + block calibration &\blank&\blank&\blank&\blank&\blank&\blank&\blank&No\\
+SGFT + low-rank calibration &\blank&\blank&\blank&\blank&\blank&\blank&\blank&No\\
+Joint task fine-tuning &\blank&\blank&\blank&\blank&\blank&\blank&\blank&Yes\\\bottomrule
+\end{tabular}
+\end{table*}
+\paragraph{Controllability and transfer.} Measure intended ranking reversal between specific brand/attribute search and broad functional discovery, with unchanged scores on control pairs. Test asymmetric relationships such as camera-to-lens versus lens-to-camera, and hard incompatibility. Compare field weight explanation to ablation-based attribution. For agentic queries, report all-hard-constraints satisfaction@K, violation@K, soft-preference nDCG and recall after multi-step refinement. Hard constraints require explicit filtering rather than a claim that weighting guarantees conjunction. Freeze item vector checksums and index version throughout calibration. \fillin{learning curves, reversal accuracy, transfer gap, index reuse and failure cases.}
+
+\subsection{RQ4: Efficiency and mechanism ablations}
+Measure exact score versus ANN consistency for every calibrated objective, full grounding and encoding cost, latency and quality as dimensions vary. Compare one physical index reused for relation-specific scoring against separate indexes and late interaction. Report both number of indexes and bytes; different corpora require separate indexes.
+\begin{table}[t]
+\caption{Efficiency at matched recall or matched latency.}
+\small\begin{tabular}{lrrrr}\toprule
+Method & R@100 & p95 ms & QPS & MB\\\midrule
+Dense &\blank&\blank&\blank&\blank\\
+Field-aware &\blank&\blank&\blank&\blank\\
+ColBERT &\blank&\blank&\blank&\blank\\
+SGFT default &\blank&\blank&\blank&\blank\\
+SGFT calibrated &\blank&\blank&\blank&\blank\\\bottomrule
+\end{tabular}
+\end{table}
+\begin{table}[t]
+\caption{Mechanism ablations, matched dimension and supervision.}
+\small\setlength{\tabcolsep}{4pt}\begin{tabular}{lrrr}\toprule
+Variant & ID F1 & Sub nDCG & Comp nDCG\\\midrule
+Full SGFT &\blank&\blank&\blank\\
+Unstructured layout &\blank&\blank&\blank\\
+Single channel &\blank&\blank&\blank\\
+No contextual semantics &\blank&\blank&\blank\\
+Sum fusion &\blank&\blank&\blank\\
+No geometry loss &\blank&\blank&\blank\\
+Uniform weights &\blank&\blank&\blank\\\bottomrule
+\end{tabular}
+\end{table}
+Test grounder quality (metadata, generated free text, zero-shot schema, fine-tuned schema), dimensions and channel budgets, set size, missingness, calibration rank, and noise. Include a factorial comparison of representation structure and adaptation to distinguish the effect of each. \fillin{quality--cost frontier, component effects, robustness and actual limitations.}
+
+\section{Discussion and Limitations}
+SGFT's intended advantage is not merely aspect awareness but the joint accessibility of structural and relational information under a compact retrieval interface. This claim is contingent on the experiments: if a concatenated-field baseline matches SGFT, the contribution must be narrowed to the properties or mechanisms that are empirically distinct. If richer interaction models outperform it, the relevant comparison is the quality--cost frontier, not an unconditional superiority claim.
+
+Frozen geometry also places an upper bound on what calibration can recover: information discarded in Stage 1 cannot be restored by reweighting. Query-side adapters may match or outperform structured calibration; changes in schema, new modalities or concept drift may require re-encoding. A shared index does not guarantee equal ANN recall under different query distributions, and a general nonlinear candidate-dependent relevance function cannot in general be reduced to one vector search. Expert weights may encode incorrect assumptions, and behavioral calibration can introduce feedback loops. A fixed schema can omit important information or fail under domain shift. Generative grounding can hallucinate values, omit evidence, or conflate observation with inferred preference. Grounded policy descriptions cannot substitute for deterministic enforcement of hard constraints. Specialized grounders must be tested for compatibility with the shared contract; a changed grounding perspective may require re-encoding. Comprehensive modality-specific fine-tuning is future work. Entity resolution and taxonomy errors may propagate into identity geometry. Compact vectors cannot guarantee collision-free exact membership for arbitrary vocabularies and lists. Contextual semantic slots can require refresh after edits; unrestricted semantic composition and recursive reasoning are outside the guaranteed operator family. Missing-field normalization and query-dependent weights can bias scores. User representations derived from behavioral data may reproduce popularity and exposure biases; avoid claims about causal preference or sensitive attributes, use permitted data, and report privacy and fairness limitations. \fillin{observed limitations, dataset licenses, artifact availability, and failure analysis.}
+
+\section{Conclusion}
+We presented Structured Generative Fine-Tuning (SGFT) as a representation-first, two-stage architecture for System 1 information retrieval. A shared semantic schema, structural layout and target geometry define the contract before generative grounding and encoding instantiate it. Flexible relevance calibration then adapts the resulting generalized representations to downstream objectives. Persistent field-aligned identity and semantic channels provide a computational interface for selective matching and composition. A class of query-side calibrators can adapt relevance without changing indexed item vectors, separating reusable semantic organization from objective-specific optimization. \fillin{measured fidelity, retrieval, transfer, adaptation cost and limitations.} The scientific claim depends on whether structured geometry yields advantages over equally expressive adaptation of conventional embeddings. Future work can explore specialized generative fine-tuning for each modality and domain, evolving schemas and deliberative systems operating over shared representations. The guiding principle is to define the representation, learn the grounding, and calibrate the relevance.
+
+\clearpage
+\ifacm\else\small\fi
+\begin{thebibliography}{99}
+\bibitem[Wei et~al.(2022)]{flan} Jason Wei et al. 2022. Finetuned Language Models Are Zero-Shot Learners. In \emph{ICLR}. \url{https://arxiv.org/abs/2109.01652}.
+\bibitem[Lewis et~al.(2020)]{rag} Patrick Lewis et al. 2020. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. In \emph{NeurIPS}. \url{https://arxiv.org/abs/2005.11401}.
+\bibitem[Kusupati et~al.(2022)]{mrl} Aditya Kusupati et al. 2022. Matryoshka Representation Learning. In \emph{NeurIPS}. \url{https://arxiv.org/abs/2205.13147}.
+\bibitem[Devlin et~al.(2019)]{bert} Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. 2019. BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding. In \emph{NAACL}. \url{https://aclanthology.org/N19-1423/}.
+\bibitem[Karpukhin et~al.(2020)]{dpr} Vladimir Karpukhin et al. 2020. Dense Passage Retrieval for Open-Domain Question Answering. In \emph{EMNLP}. \url{https://aclanthology.org/2020.emnlp-main.550/}.
+\bibitem[Khattab and Zaharia(2020)]{colbert} Omar Khattab and Matei Zaharia. 2020. ColBERT: Efficient and Effective Passage Search via Contextualized Late Interaction over BERT. In \emph{SIGIR}. \url{https://arxiv.org/abs/2004.12832}.
+\bibitem[Robertson et~al.(2004)]{bm25f} Stephen Robertson, Hugo Zaragoza, and Michael Taylor. 2004. Simple BM25 Extension to Multiple Weighted Fields. In \emph{CIKM}. \url{https://doi.org/10.1145/1031171.1031181}.
+\bibitem[Kong et~al.(2022)]{madr} Weize Kong, Swaraj Khadanga, Cheng Li, Shaleen Kumar Gupta, Mingyang Zhang, Wensong Xu, and Michael Bendersky. 2022. Multi-Aspect Dense Retrieval. In \emph{KDD}. \url{https://doi.org/10.1145/3534678.3539137}.
+\bibitem[Sun et~al.(2024)]{mural} Xiaojie Sun, Keping Bi, Jiafeng Guo, Sihui Yang, Qishen Zhang, Zhongyi Liu, Guannan Zhang, and Xueqi Cheng. 2024. A Multi-Granularity-Aware Aspect Learning Model for Multi-Aspect Dense Retrieval. In \emph{WSDM}. \url{https://doi.org/10.1145/3616855.3635770}.
+\bibitem[Li et~al.(2025)]{mfar} Millicent Li, Tongfei Chen, Benjamin Van Durme, and Patrick Xia. 2025. Multi-Field Adaptive Retrieval. In \emph{ICLR}. \url{https://arxiv.org/abs/2410.20056}.
+\bibitem[Ma et~al.(2019)]{macrid} Jianxin Ma et al. 2019. Learning Disentangled Representations for Recommendation. In \emph{NeurIPS}. \url{https://arxiv.org/abs/1910.14238}.
+\bibitem[Zaheer et~al.(2017)]{deepsets} Manzil Zaheer et al. 2017. Deep Sets. In \emph{NeurIPS}. \url{https://arxiv.org/abs/1703.06114}.
+\bibitem[Lee et~al.(2019)]{settransformer} Juho Lee et al. 2019. Set Transformer: A Framework for Attention-based Permutation-Invariant Neural Networks. In \emph{ICML}. \url{https://proceedings.mlr.press/v97/lee19d.html}.
+\bibitem[Smolensky(1990)]{smolensky} Paul Smolensky. 1990. Tensor Product Variable Binding and the Representation of Symbolic Structures in Connectionist Systems. \emph{Artificial Intelligence} 46, 1--2. \url{https://doi.org/10.1016/0004-3702(90)90007-M}.
+\bibitem[Plate(1995)]{plate} Tony A. Plate. 1995. Holographic Reduced Representations. \emph{IEEE Transactions on Neural Networks} 6, 3. \url{https://doi.org/10.1109/72.377968}.
+\bibitem[Evans and Stanovich(2013)]{evans} Jonathan St. B. T. Evans and Keith E. Stanovich. 2013. Dual-Process Theories of Higher Cognition: Advancing the Debate. \emph{Perspectives on Psychological Science} 8, 3. \url{https://doi.org/10.1177/1745691612460685}.
+\bibitem[Malkov and Yashunin(2020)]{hnsw} Yu. A. Malkov and D. A. Yashunin. 2020. Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs. \emph{IEEE TPAMI} 42, 4. \url{https://arxiv.org/abs/1603.09320}.
+\bibitem[Reddy et~al.(2022)]{esci} Chandan K. Reddy et al. 2022. Shopping Queries Dataset: A Large-Scale ESCI Benchmark for Improving Product Search. \url{https://arxiv.org/abs/2206.06588}.
+\bibitem[Li et~al.(2026)]{gr2} Yufei Li et al. 2026. GR2 Technical Report. arXiv:2606.31984v2. \url{https://arxiv.org/abs/2606.31984v2}.
+\bibitem[Alvarez et~al.(2026)]{trec25} Dean E. Alvarez, Surya Kallumadi, Daniel Campos, ChengXiang Zhai, Alessandro Magnani, Rikiya Takehi, and Michael D. Ekstrand. 2026. Overview of the TREC 2025 Product Search and Recommendation Track. \url{https://arxiv.org/abs/2608.17138}. Official qrels: \url{https://trec.nist.gov/data/product2025.html}.
+\bibitem[Chen et~al.(2022)]{wands} Yan Chen, Shujian Liu, Zheng Liu, Weiyi Sun, Linas Baltrunas, and Benjamin Schroeder. 2022. WANDS: Dataset for Product Search Relevance Assessment. In \emph{ECIR}. \url{https://github.com/wayfair/WANDS}.
+\bibitem[Peeters et~al.(2024)]{wdc} Ralph Peeters, Reng Chiz Der, and Christian Bizer. 2024. WDC Products: A Multi-Dimensional Entity Matching Benchmark. In \emph{EDBT}. \url{https://arxiv.org/abs/2301.09521}.
+\bibitem[Wu et~al.(2024)]{stark} Shirley Wu et al. 2024. STaRK: Benchmarking LLM Retrieval on Semi-structured Knowledge Bases. In \emph{NeurIPS}. \url{https://stark.stanford.edu/}.
+\bibitem[McAuley et~al.(2015)]{amazonGraph} Julian McAuley, Rahul Pandey, and Jure Leskovec. 2015. Inferring Networks of Substitutable and Complementary Products. In \emph{KDD}. \url{https://arxiv.org/abs/1506.08839}.
+\end{thebibliography}
+\end{document}
